@@ -38,7 +38,7 @@ to shift every clock, the people in each city, and the globe.
 ## Install
 
 ```bash
-omarchy plugin add https://github.com/praxis-dev/omarchy-meridian --enable
+omarchy plugin add https://github.com/praxis-dev/taomarchy-meridian --enable
 ```
 
 It can sit beside the built-in Elsewhen or replace it. To carry your cities

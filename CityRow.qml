@@ -22,8 +22,11 @@ import "Calendar.js" as Cal
 CursorSurface {
   id: row
 
-  required property var modelData
-  required property int index
+  required property string key
+  // The city's place in the list, found by key so the row reads its own city
+  // even in the moment between the order changing and the row moving.
+  readonly property int slot: panel.rowKeys.indexOf(key)
+  readonly property var modelData: panel.zones[slot] || ({ label: "", id: "" })
   // The owning Panel: the row reads its clock, facts and drag state.
   property var panel
 
@@ -32,14 +35,14 @@ CursorSurface {
   readonly property color fainter: panel.fainter
   readonly property string fontFamily: panel.fontFamily
 
-  readonly property var rowData: panel.clockRows[index]
+  readonly property var rowData: panel.clockRows[slot]
     || ({ ready: false, label: modelData.label, id: modelData.id })
   readonly property bool ready: rowData.ready
   readonly property var greeting: Greet.greeting(rowData.id, ready ? rowData.hour : 0)
   readonly property bool removable: panel.clockRows.length > 1
-  readonly property bool dragged: panel.dragIndex === index
+  readonly property bool dragged: panel.dragIndex === slot
   readonly property var people: modelData.people || []
-  readonly property bool editingPeople: panel.peopleEditIndex === index
+  readonly property bool editingPeople: panel.peopleEditIndex === slot
   // The row you are in, while the header's selector is on.
   readonly property bool here: panel.hereRow !== null
     && modelData.label === panel.hereRow.label && modelData.id === panel.hereRow.id
@@ -52,8 +55,7 @@ CursorSurface {
   readonly property real hairline: Math.max(1, Style.space(1))
 
   // ---- the card
-  readonly property string key: Model.factsKey(modelData)
-  readonly property bool expanded: panel.expandedKey === key
+  readonly property bool expanded: panel.expandedKey === Model.factsKey(modelData)
   // 0 shut, 1 open: the card's height and opacity both ride on it.
   // In the panel's one time and curve, which its height and scroll share.
   property real openness: expanded ? 1 : 0
@@ -63,21 +65,11 @@ CursorSurface {
   readonly property bool zoneRow: Model.isNamedZone(modelData)
   readonly property var exchange: zoneRow ? null : Markets.forZone(modelData.id)
   readonly property bool marketOn: exchange !== null && modelData.market === true
-  // Storing the flag rebuilds this row, so the new one starts from the old
-  // state for a moment (see Component.onCompleted) and plays the change.
-  property bool flipHold: false
-  property real marketReveal: marketOn !== flipHold ? 1 : 0
+  // The row outlives a change of the flag (it is keyed by its city), so the
+  // change plays on it.
+  property real marketReveal: marketOn ? 1 : 0
   Behavior on marketReveal {
-    id: marketEase
     NumberAnimation { duration: Style.duration(row.panel.cardTime); easing.type: Easing.OutCubic }
-  }
-  Component.onCompleted: {
-    if (panel.marketFlip !== key) return
-    panel.marketFlip = ""
-    marketEase.enabled = false
-    flipHold = true
-    marketEase.enabled = true
-    flipHold = false
   }
 
   readonly property var exchangeClock: exchange ? panel.clockFor(exchange.zone) : null
@@ -139,7 +131,7 @@ CursorSurface {
   // The height once the card and the market line have finished moving.
   readonly property real finalHeight: baseHeight + (marketOn ? marketLine.implicitHeight : 0)
     + (expanded ? card.implicitHeight : 0)
-  readonly property bool picked: panel.focusIndex === index && !panel.addSelected
+  readonly property bool picked: panel.focusIndex === slot && !panel.addSelected
   readonly property bool lit: rowHover.hovered || picked
   hasCursor: lit
   // Opaque: knocked-aside rows pass over one another and over the globe.
@@ -147,7 +139,7 @@ CursorSurface {
 
   // A rule between this city and the one above, in the gap.
   PanelSeparator {
-    visible: row.index > 0
+    visible: row.slot > 0
     y: -1
     foreground: row.foreground
   }
@@ -156,26 +148,26 @@ CursorSurface {
   // globe's way, then the drag offset.
   transform: [
     Translate {
-      x: Model.knockX(row.index, row.panel.zoom, Style.space(95))
-      y: Model.knockY(row.index, row.panel.zoom, row.panel.knockFall)
+      x: Model.knockX(row.slot, row.panel.zoom, Style.space(95))
+      y: Model.knockY(row.slot, row.panel.zoom, row.panel.knockFall)
     },
     Rotation {
       origin.x: row.width / 2
       origin.y: row.height / 2
-      angle: Model.knockTilt(row.index, row.panel.zoom)
+      angle: Model.knockTilt(row.slot, row.panel.zoom)
     },
     Scale {
       origin.x: row.width / 2
       origin.y: row.height / 2
-      xScale: Model.knockShrink(row.index, row.panel.zoom)
-      yScale: Model.knockShrink(row.index, row.panel.zoom)
+      xScale: Model.knockShrink(row.slot, row.panel.zoom)
+      yScale: Model.knockShrink(row.slot, row.panel.zoom)
     },
     Translate {
-      y: Model.rowShift(row.index, row.panel.dragIndex, row.panel.dragTarget,
+      y: Model.rowShift(row.slot, row.panel.dragIndex, row.panel.dragTarget,
                         row.panel.dragOffset, row.panel.rowPitch)
       // The dragged row follows the pointer one-to-one; the others ease aside.
       Behavior on y {
-        enabled: !row.dragged
+        enabled: !row.dragged && !row.panel.landingRowDrag
         NumberAnimation { duration: Style.duration(130); easing.type: Easing.OutCubic }
       }
     }
@@ -226,14 +218,14 @@ CursorSurface {
       if (!armed) {
         if (Math.abs(dy) < Style.space(4)) return
         armed = true
-        row.panel.beginRowDrag(row.index, row.height + row.parent.spacing)
+        row.panel.beginRowDrag(row.slot, row.height + row.parent.spacing)
       }
       row.panel.moveRowDrag(dy)
     }
 
     onReleased: {
       if (armed) row.panel.releaseRowDrag()
-      else { row.panel.focusOn(row.index, true); row.panel.toggleExpanded(row.index) }
+      else { row.panel.focusOn(row.slot, true); row.panel.toggleExpanded(row.slot) }
       finish()
     }
     onCanceled: {
@@ -370,7 +362,7 @@ CursorSurface {
         Qt.callLater(function() { if (peopleField.visible) peopleField.forceActiveFocus() })
       }
       // Leaving the field keeps what was typed, the way Return does.
-      onEditingFinished: if (row.editingPeople) row.panel.finishPeopleEdit(row.index, text)
+      onEditingFinished: if (row.editingPeople) row.panel.finishPeopleEdit(row.slot, text)
       Keys.onEscapePressed: row.panel.cancelPeopleEdit()
     }
 
@@ -690,7 +682,7 @@ CursorSurface {
             }
             TapHandler {
               gesturePolicy: TapHandler.ReleaseWithinBounds
-              onTapped: row.panel.toggleMarketAt(row.index)
+              onTapped: row.panel.toggleMarketAt(row.slot)
             }
           }
 
@@ -785,7 +777,7 @@ CursorSurface {
     opacity: row.removable && (rowHover.hovered || removeButton._hot) ? 1 : 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
-    onClicked: row.panel.removeCityAt(row.index)
+    onClicked: row.panel.removeCityAt(row.slot)
   }
 
   // Beside the ×, or in its corner on the last row, where there is no ×.
@@ -808,7 +800,7 @@ CursorSurface {
     opacity: !row.editingPeople && (rowHover.hovered || peopleButton._hot) ? 1 : 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
-    onClicked: row.panel.startPeopleEdit(row.index)
+    onClicked: row.panel.startPeopleEdit(row.slot)
   }
 
   Column {

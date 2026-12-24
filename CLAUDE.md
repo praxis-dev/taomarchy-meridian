@@ -33,8 +33,9 @@ so merge on a side branch before the update and move `main` to it after.
   and the stage countdowns; `Calendar.js` reads clock changes from `zdump` and
   public holidays from Nager.Date. A city's `market: true` shows its market
   line. Rows that are `Model.isNamedZone` get neither market nor holidays
-- Storing `market` rebuilds the rows, so `marketFlip` tells the rebuilt row to
-  animate the change (`flipHold` in `CityRow.qml`)
+- Rows are keyed by city (upstream's `rowModel` in `Panel.qml`, `slot` in
+  `CityRow.qml`): a re-sort or a stored flag moves or updates the row, it is
+  not rebuilt, so a row reads its place as `slot`, never `index`
 - `Panel.qml` — `storedZones` is the saved order and every edit works on it;
   `zones` is what is shown (sorted or not) and is only replaced by `resort()`
 - `i18n/` — the plugin's own catalogs, copied from Omarchy's `elsewhen.*`

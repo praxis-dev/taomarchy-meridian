@@ -33,20 +33,39 @@ Panel {
 
 
   // ---- settings
-  // `cities` once written; until then the older `zones` string.
   // The plugin's own catalogs, not Omarchy's: its keys can change in any update.
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   // The cities as stored, in the order dragging arranged; every edit works on these.
+  // `cities` once written; until then the older `zones` string.
   readonly property var storedZones: Model.parseCities(setting("cities", null), setting("zones", ""))
   // "manual", or "asc"/"desc" by each city's time of day.
   readonly property string sortMode: Sort.normalize(setting("sort", "manual"))
   readonly property bool reorderable: sortMode === "manual"
   // The cities as shown: `storedZones`, or a sorted copy of the same rows. Set
-  // by resort() rather than bound, so the rows are rebuilt only when the order
+  // by resort() rather than bound, so the rows move only when the order
   // changes and not on every tick of the clock the sort reads.
   property var zones: []
   readonly property var zoneIds: storedZones.map(function(z) { return z.id })
+  readonly property var rowKeys: Model.rowKeys(zones)
+
+  // The rows' model, keyed by city and kept in step with zones by moves,
+  // inserts and removals, never a reset: a reorder moves each row's delegate
+  // instead of rebuilding it, so nothing on the row starts over.
+  ListModel { id: rowModel }
+  onRowKeysChanged: syncRowModel()
+  function syncRowModel() {
+    var keys = rowKeys
+    for (var i = rowModel.count - 1; i >= 0; i--)
+      if (keys.indexOf(rowModel.get(i).key) < 0) rowModel.remove(i)
+    for (var j = 0; j < keys.length; j++) {
+      var at = -1
+      for (var k = j; k < rowModel.count; k++)
+        if (rowModel.get(k).key === keys[j]) { at = k; break }
+      if (at < 0) rowModel.insert(j, { key: keys[j] })
+      else if (at !== j) rowModel.move(at, j, 1)
+    }
+  }
   // Never written: the first probe seeds the list around the local zone.
   readonly property bool needsSeed: storedZones.length === 0
 
@@ -182,14 +201,9 @@ Panel {
     onTriggered: panel.ensureContent()
   }
 
-  // Storing the flag rebuilds the rows, so the rebuilt row is told to play
-  // the change it would otherwise appear already finished in.
-  property string marketFlip: ""
-
   function toggleMarketAt(index) {
     var at = storedIndex(index)
     if (at < 0 || Model.isNamedZone(storedZones[at]) || !Markets.forZone(storedZones[at].id)) return
-    marketFlip = Model.factsKey(storedZones[at])
     followRows()
     setZones(Model.setMarketAt(storedZones, at, storedZones[at].market !== true))
   }
@@ -487,10 +501,17 @@ Panel {
     dropAnimation.restart()
   }
 
+  // The dropped row is already drawn in its new slot, so the shifts clear
+  // in the same instant the order lands, without easing.
+  property bool landingRowDrag: false
   function commitRowDrag() {
-    if (reorderable && dragIndex >= 0 && dragTarget >= 0 && dragTarget !== dragIndex)
-      persistSettings({ cities: Model.serializeCities(Model.moveZone(storedZones, dragIndex, dragTarget)), zones: undefined })
+    var from = dragIndex
+    var to = dragTarget
+    landingRowDrag = true
     cancelRowDrag()
+    if (reorderable && from >= 0 && to >= 0 && to !== from)
+      persistSettings({ cities: Model.serializeCities(Model.moveZone(storedZones, from, to)), zones: undefined })
+    landingRowDrag = false
   }
 
   function cancelRowDrag() {
@@ -969,7 +990,11 @@ Panel {
       spinPending = false; spinFallback.stop()
     }
   }
-  Component.onCompleted: { resort(); refresh() }
+  Component.onCompleted: {
+    resort()
+    syncRowModel()
+    refresh()
+  }
 
   Process {
     id: probeProc
@@ -1505,11 +1530,11 @@ Panel {
                   // the cursor reaches from rule to rule.
                   spacing: 1
 
-                  // The zone list, not clockRows: that ticks, and would
+                  // Keyed rows, not clockRows: that ticks, and would
                   // rebuild every delegate mid-drag.
                   Repeater {
                     id: cityRows
-                    model: root.zones
+                    model: rowModel
 
                     CityRow { panel: root }
                   }
